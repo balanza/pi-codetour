@@ -169,8 +169,8 @@ export default function codetour(pi: ExtensionAPI) {
       return `Guided tour is only interactive in the terminal UI. Stops:\n\n${tourToText(tour)}`;
     }
     if (!EditorPane.supported()) {
-      ctx.ui.notify("codetour: no wezterm/tmux detected — showing stops inline.", "warning");
-      return `No terminal multiplexer (wezterm/tmux) available to split, so no editor pane was opened. Present these stops to the user yourself:\n\n${tourToText(tour)}`;
+      ctx.ui.notify("codetour: no wezterm/tmux/zellij detected — showing stops inline.", "warning");
+      return `No terminal multiplexer (wezterm/tmux/zellij) available to split, so no editor pane was opened. Present these stops to the user yourself:\n\n${tourToText(tour)}`;
     }
 
     activeTour = tour;

@@ -3,14 +3,14 @@
  *
  * Creates a split pane in the active multiplexer and runs a command there, and
  * reports pane geometry so a caller can orient the split along the bigger
- * dimension. WezTerm is preferred; tmux is the fallback.
+ * dimension. WezTerm is preferred, then tmux, then zellij.
  *
  * Adapted from ~/pr-reviewer/src/terminal.ts.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 
-export type Mux = "wezterm" | "tmux";
+export type Mux = "zellij" | "wezterm" | "tmux";
 
 export interface SplitResult {
   /** Which multiplexer created the pane. */
@@ -32,6 +32,39 @@ function weztermBin(): string {
   return fs.existsSync(app) ? app : "wezterm";
 }
 
+/** Normalise a zellij pane id ("4", "terminal_4") to the "terminal_<n>" form. */
+export function zellijPaneId(id: string): string {
+  const trimmed = id.trim();
+  return /^\d+$/.test(trimmed) ? `terminal_${trimmed}` : trimmed;
+}
+
+/**
+ * Find a terminal pane's size in `zellij action list-panes --json` output.
+ * Plugin panes share the numeric id space with terminals, so they are skipped.
+ */
+export function parseZellijPaneSize(json: string, paneId: string): PaneSize | null {
+  const m = /^terminal_(\d+)$/.exec(zellijPaneId(paneId));
+  if (!m) return null;
+  const id = Number(m[1]);
+  const panes = JSON.parse(json) as Array<{
+    id: number;
+    is_plugin?: boolean;
+    exited?: boolean;
+    pane_content_columns?: number;
+    pane_content_rows?: number;
+    pane_columns?: number;
+    pane_rows?: number;
+  }>;
+  const p = panes.find((x) => x.id === id && !x.is_plugin);
+  if (!p || p.exited) return null;
+  const cols = p.pane_content_columns ?? p.pane_columns;
+  const rows = p.pane_content_rows ?? p.pane_rows;
+  if (Number.isFinite(cols) && Number.isFinite(rows)) {
+    return { cols: cols as number, rows: rows as number };
+  }
+  return null;
+}
+
 /** The multiplexer the pi TUI is currently running inside, or null. */
 export function detectMux(): { mux: Mux; paneId: string } | null {
   // Prefer WezTerm (richer split API) when we are inside it.
@@ -47,6 +80,9 @@ export function detectMux(): { mux: Mux; paneId: string } | null {
     } catch {
       /* fall through */
     }
+  }
+  if (process.env.ZELLIJ !== undefined && process.env.ZELLIJ_PANE_ID) {
+    return { mux: "zellij", paneId: zellijPaneId(process.env.ZELLIJ_PANE_ID) };
   }
   return null;
 }
@@ -67,6 +103,34 @@ export function openSplit(opts: {
 }): SplitResult {
   const { mux, fromPaneId, dir, command, sideBySide } = opts;
   const percent = Math.round((opts.fraction ?? 0.5) * 100);
+
+  if (mux === "zellij") {
+    // Zellij has no size option for tiled panes, so `fraction` is ignored and
+    // the new pane takes half of the split. `--no-focus` keeps focus on pi.
+    const out = execFileSync(
+      "zellij",
+      [
+        "action",
+        "new-pane",
+        "--direction",
+        sideBySide ? "right" : "down",
+        "--near-current-pane",
+        "--no-focus",
+        "--close-on-exit",
+        "--cwd",
+        dir,
+        "--",
+        "/bin/sh",
+        "-c",
+        command,
+      ],
+      {
+        encoding: "utf8",
+        env: { ...process.env, ZELLIJ_PANE_ID: fromPaneId.replace(/^terminal_/, "") },
+      },
+    );
+    return { mux, paneId: zellijPaneId(out) };
+  }
 
   if (mux === "wezterm") {
     const out = execFileSync(
@@ -116,6 +180,12 @@ export function openSplit(opts: {
 /** Pane size in character cells (plus pixels for WezTerm), or null. */
 export function paneSize(mux: Mux, paneId: string): PaneSize | null {
   try {
+    if (mux === "zellij") {
+      const out = execFileSync("zellij", ["action", "list-panes", "--json", "--geometry"], {
+        encoding: "utf8",
+      });
+      return parseZellijPaneSize(out, paneId);
+    }
     if (mux === "tmux") {
       const out = execFileSync(
         "tmux",
@@ -161,7 +231,11 @@ export function isLandscape(size: PaneSize): boolean {
 /** Give a pane keyboard focus (best-effort). */
 export function focusPane(mux: Mux, paneId: string): void {
   try {
-    if (mux === "wezterm") {
+    if (mux === "zellij") {
+      execFileSync("zellij", ["action", "focus-pane-id", zellijPaneId(paneId)], {
+        stdio: "ignore",
+      });
+    } else if (mux === "wezterm") {
       execFileSync(weztermBin(), ["cli", "activate-pane", "--pane-id", paneId], {
         stdio: "ignore",
       });
@@ -181,7 +255,11 @@ export function paneAlive(mux: Mux, paneId: string): boolean {
 /** Close a pane by id (best-effort, never throws). */
 export function closePane(mux: Mux, paneId: string): void {
   try {
-    if (mux === "wezterm") {
+    if (mux === "zellij") {
+      execFileSync("zellij", ["action", "close-pane", "--pane-id", zellijPaneId(paneId)], {
+        stdio: "ignore",
+      });
+    } else if (mux === "wezterm") {
       execFileSync(weztermBin(), ["cli", "kill-pane", "--pane-id", paneId], { stdio: "ignore" });
     } else {
       execFileSync("tmux", ["kill-pane", "-t", paneId], { stdio: "ignore" });

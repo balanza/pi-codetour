@@ -14,7 +14,7 @@ you ask a question
 pi calls the `code_tour` tool with a list of "stops"
       │
       ▼
-extension splits the terminal (wezterm → tmux) and launches an editor (nvim)
+extension splits the terminal (wezterm → tmux → zellij) and launches an editor (nvim)
       │
       ▼
 you get an interactive list of stops; moving the cursor drives the editor
@@ -22,7 +22,8 @@ you get an interactive list of stops; moving the cursor drives the editor
 
 - **Split**: the bigger dimension of the pi pane is split, so a wide terminal
   splits side-by-side and a tall terminal splits top/bottom.
-- **Multiplexer**: WezTerm if available, otherwise tmux.
+- **Multiplexer**: WezTerm if available, otherwise tmux, otherwise zellij.
+  Zellij tiled panes cannot be sized on creation, so there the split is 50/50.
 - **Editor**: Neovim (LazyVim), driven over a `--listen` socket and opened
   **read-only** (`-R` + `:view`) since this is a navigation pane. The editor
   layer is abstracted so more editors can be added later.
